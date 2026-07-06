@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1a5fb4">
+  <title>PDF Shelf</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header id="topbar"></header>
+  <main id="view"></main>
+  <input type="file" id="filepick" accept="application/pdf,.pdf" multiple hidden>
+  <dialog id="dlg"></dialog>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
