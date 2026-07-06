@@ -102,6 +102,48 @@ await page.click('.book');
 await page.waitForFunction(() => document.querySelector('#pgind')?.textContent === '2/2');
 console.log('ok: reading position remembered');
 
+// swipe right → previous page
+const diag = await page.evaluate(async () => {
+  const w = document.querySelector('#pagewrap');
+  const t = x => new Touch({ identifier: 1, target: w, clientX: x, clientY: 400 });
+  w.dispatchEvent(new TouchEvent('touchstart', { changedTouches: [t(120)] }));
+  w.dispatchEvent(new TouchEvent('touchend', { changedTouches: [t(320)] }));
+  await new Promise(r => setTimeout(r, 400));
+  return { scrollW: w.scrollWidth, clientW: w.clientWidth, pg: document.querySelector('#pgind').textContent };
+});
+console.log('swipe diag:', JSON.stringify(diag));
+await page.waitForFunction(() => document.querySelector('#pgind')?.textContent === '1/2');
+console.log('ok: swipe gestures work');
+
+// draw an annotation, verify it persists to IndexedDB
+await page.click('#annotbtn');
+await page.waitForSelector('#toolbar.open');
+const box = await (await page.$('#ink')).boundingBox();
+await page.mouse.move(box.x + 30, box.y + 40);
+await page.mouse.down();
+await page.mouse.move(box.x + 90, box.y + 90, { steps: 8 });
+await page.mouse.up();
+const strokes = await page.evaluate(() => new Promise(res => {
+  const r = indexedDB.open('pdfshelf');
+  r.onsuccess = () => {
+    const g = r.result.transaction('annots').objectStore('annots').getAll();
+    g.onsuccess = () => res(g.result);
+  };
+}));
+assert.ok(strokes[0]?.pages?.[1]?.[0]?.points.length > 3, 'stroke saved');
+await page.click('#annotbtn'); // close toolbar
+console.log('ok: drawing annotation saved');
+
+// in-PDF text search
+await page.click('#searchbtn');
+await page.waitForSelector('#pdfsearch input');
+await page.fill('#pdfsearch input', 'Page 2');
+await page.press('#pdfsearch input', 'Enter');
+await page.waitForSelector('.hit');
+await page.click('.hit');
+await page.waitForFunction(() => document.querySelector('#pgind')?.textContent === '2/2');
+console.log('ok: in-PDF text search jumps to match');
+
 // search from home (reader → library → home)
 await page.click('#back');
 await page.waitForSelector('#add');
@@ -125,6 +167,16 @@ await page.click('dialog >>> text=Add to favorites', { timeout: 3000 }).catch(as
 await page.waitForFunction(() => document.querySelector('.book .title')?.textContent.startsWith('★'));
 console.log('ok: favorites work');
 
+// reader screenshot with annotation toolbar open
+await page.click('.book');
+await page.waitForSelector('#page');
+await page.click('#annotbtn');
+await page.waitForSelector('#toolbar.open');
+await page.waitForTimeout(400);
+await page.screenshot({ path: join(ROOT, 'tools', 'shot-reader.png') });
+await page.click('#back');
+await page.waitForSelector('#add');
+
 // service worker registered
 const sw = await page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => !!r));
 assert.ok(sw, 'service worker registered');
@@ -133,6 +185,7 @@ console.log('ok: service worker registered');
 assert.deepEqual(errors, [], 'no page errors');
 await page.goto(base);
 await page.waitForSelector('.libcard');
+await page.waitForTimeout(600);
 await page.screenshot({ path: join(ROOT, 'tools', 'shot-home.png') });
 
 await browser.close();

@@ -1,5 +1,14 @@
 import assert from 'node:assert';
-import { titleFromFilename, matchesQuery, fmtSize, parseTags, esc } from './util.js';
+import { titleFromFilename, matchesQuery, fmtSize, parseTags, esc, findMatches, nearStroke } from './util.js';
+
+const strs = ['The quick', 'brown fox', 'jumps over'];
+assert.deepEqual(findMatches(strs, 'FOX').map(m => m.i), [1]);
+assert.ok(findMatches(strs, 'fox')[0].snippet.includes('brown fox'));
+assert.deepEqual(findMatches(strs, '  '), []);
+assert.equal(findMatches(['a', 'a', 'a'], 'a', 2).length, 2); // limit respected
+
+assert.ok(nearStroke([[10, 10], [20, 20]], 12, 11, 3));
+assert.ok(!nearStroke([[10, 10]], 50, 50, 3));
 
 assert.equal(titleFromFilename('Griffiths_Electrodynamics.PDF'), 'Griffiths Electrodynamics');
 assert.equal(titleFromFilename('.pdf'), 'Untitled');

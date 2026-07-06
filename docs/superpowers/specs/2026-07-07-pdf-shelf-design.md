@@ -34,3 +34,9 @@ Full-text search inside PDFs, annotations, device sync, non-PDF formats.
 
 ## Deploy
 GitHub repo under the user's account, GitHub Pages from `main`.
+
+## v2 additions (2026-07-07, user request)
+- **In-PDF text search**: reader search dialog scans page text via pdf.js `getTextContent`, lists page + snippet hits (per-text-run matching), tap jumps to page and flash-highlights the match region.
+- **Annotations**: pen (4 colors) + freehand highlighter + eraser + undo, drawn on an overlay canvas; strokes stored in scale-1 viewport coordinates in a new `annots` IndexedDB store (db v2), so they survive zoom and reopen. Export ships the original PDF; annotations stay in-app.
+- **Swipe gestures**: horizontal swipe turns pages when no tool is active and the page isn't zoomed past screen width.
+- **UI/UX pass**: minimalist restyle (neutral palette, hairline borders, soft shadows, uppercase section labels), View Transitions between screens, bottom-sheet dialogs on phones, blurred sticky bars, pill annotation toolbar, micro-interactions on cards/buttons. Service worker cache bumped to v2.

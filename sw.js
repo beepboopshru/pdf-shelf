@@ -1,4 +1,4 @@
-const CACHE = 'pdfshelf-v1';
+const CACHE = 'pdfshelf-v2';
 const ASSETS = [
   './', './index.html', './style.css', './app.js', './util.js', './manifest.json',
   './vendor/pdf.min.mjs', './vendor/pdf.worker.min.mjs',

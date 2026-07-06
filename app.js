@@ -1,5 +1,5 @@
 import { getDocument, GlobalWorkerOptions } from './vendor/pdf.min.mjs';
-import { uid, titleFromFilename, matchesQuery, fmtSize, parseTags } from './util.js';
+import { uid, titleFromFilename, matchesQuery, fmtSize, parseTags, findMatches, nearStroke } from './util.js';
 
 GlobalWorkerOptions.workerSrc = './vendor/pdf.worker.min.mjs';
 
@@ -8,16 +8,28 @@ const topbar = document.getElementById('topbar');
 const dlg = document.getElementById('dlg');
 const filepick = document.getElementById('filepick');
 
+const ICONS = {
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4.5-4.5"/>',
+  edit: '<path d="M17 3l4 4L8 20H4v-4L17 3z"/>',
+  pen: '<path d="M17 3l4 4L8 20H4v-4L17 3z"/>',
+  hl: '<path d="m9 11 6 6M5 21h14M13 3l8 8-7 7-8-8 7-7z"/>',
+  erase: '<path d="M20 20H9l-5-5a2 2 0 0 1 0-3l7-7a2 2 0 0 1 3 0l6 6a2 2 0 0 1 0 3l-6 6"/>',
+  undo: '<path d="M3 7v6h6"/><path d="M3 13a9 9 0 1 0 3-7.7L3 8"/>',
+};
+const icon = n =>
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[n]}</svg>`;
+
 // ---------- IndexedDB ----------
 let db;
 function openDB() {
   return new Promise((res, rej) => {
-    const req = indexedDB.open('pdfshelf', 1);
+    const req = indexedDB.open('pdfshelf', 2);
     req.onupgradeneeded = () => {
       const d = req.result;
-      d.createObjectStore('libraries', { keyPath: 'id' });
-      d.createObjectStore('books', { keyPath: 'id' }).createIndex('libraryId', 'libraryId');
-      d.createObjectStore('files', { keyPath: 'id' });
+      if (!d.objectStoreNames.contains('libraries')) d.createObjectStore('libraries', { keyPath: 'id' });
+      if (!d.objectStoreNames.contains('books')) d.createObjectStore('books', { keyPath: 'id' }).createIndex('libraryId', 'libraryId');
+      if (!d.objectStoreNames.contains('files')) d.createObjectStore('files', { keyPath: 'id' });
+      if (!d.objectStoreNames.contains('annots')) d.createObjectStore('annots', { keyPath: 'id' });
     };
     req.onsuccess = () => res(req.result);
     req.onerror = () => rej(req.error);
@@ -38,11 +50,15 @@ const booksIn = libId => op('books', 'readonly', st => st.index('libraryId').get
 // ---------- routing ----------
 let reader = null;
 function route() {
-  if (reader) { reader.task.destroy(); reader = null; }
-  const [, seg, id] = location.hash.split('/');
-  if (seg === 'lib') renderLibrary(id);
-  else if (seg === 'read') renderReader(id);
-  else renderHome();
+  const go = () => {
+    if (reader) { reader.task.destroy(); reader = null; }
+    const [, seg, id] = location.hash.split('/');
+    if (seg === 'lib') return renderLibrary(id);
+    if (seg === 'read') return renderReader(id);
+    return renderHome();
+  };
+  if (document.startViewTransition) document.startViewTransition(go);
+  else go();
 }
 window.addEventListener('hashchange', route);
 
@@ -71,7 +87,7 @@ async function renderHome() {
   const [libs, books] = await Promise.all([dbAll('libraries'), dbAll('books')]);
   const libName = id => libs.find(l => l.id === id)?.name || '?';
 
-  topbar.innerHTML = '<h1>📚 PDF Shelf</h1><button id="newlib">+ Library</button>';
+  topbar.innerHTML = '<h1>Shelf</h1><button id="newlib">+ Library</button>';
   topbar.querySelector('#newlib').onclick = async () => {
     const name = prompt('Library name:');
     if (!name?.trim()) return;
@@ -80,7 +96,7 @@ async function renderHome() {
   };
 
   view.innerHTML = `
-    <input id="search" type="search" placeholder="Search all books by title or #tag…">
+    <input id="search" type="search" placeholder="Search all books by title or #tag">
     <div id="results"></div>
     <div id="shelves"></div>`;
   const results = view.querySelector('#results');
@@ -88,15 +104,13 @@ async function renderHome() {
 
   const favs = books.filter(b => b.favorite);
   if (favs.length) {
-    shelves.innerHTML = '<h2>★ Favorites</h2>';
+    shelves.appendChild(document.createElement('h2')).textContent = 'Favorites';
     const row = document.createElement('div');
     row.className = 'booklist';
     favs.forEach(b => row.append(bookCard(b, libName(b.libraryId))));
     shelves.append(row);
   }
 
-  const grid = document.createElement('div');
-  grid.className = 'libgrid';
   shelves.appendChild(document.createElement('h2')).textContent = 'Libraries';
   if (!libs.length) {
     const p = document.createElement('p');
@@ -104,6 +118,8 @@ async function renderHome() {
     p.textContent = 'No libraries yet. Tap “+ Library” to create one (e.g. Textbooks, Fiction, Papers).';
     shelves.append(p);
   }
+  const grid = document.createElement('div');
+  grid.className = 'libgrid';
   for (const lib of libs) {
     const inLib = books.filter(b => b.libraryId === lib.id);
     const card = document.createElement('div');
@@ -125,7 +141,7 @@ async function renderHome() {
         }],
         ['Delete library and its PDFs', async () => {
           if (!confirm(`Delete "${lib.name}" and its ${inLib.length} PDF(s)? This cannot be undone.`)) return;
-          for (const b of inLib) { await dbDel('books', b.id); await dbDel('files', b.id); }
+          for (const b of inLib) { await dbDel('books', b.id); await dbDel('files', b.id); await dbDel('annots', b.id); }
           await dbDel('libraries', lib.id);
           route();
         }],
@@ -142,6 +158,7 @@ async function renderHome() {
     if (!q.trim()) return;
     const hits = books.filter(b => matchesQuery(b, q));
     if (!hits.length) { results.innerHTML = '<p class="empty">No matches.</p>'; return; }
+    results.className = 'booklist';
     hits.forEach(b => results.append(bookCard(b, libName(b.libraryId))));
   };
 }
@@ -152,7 +169,7 @@ async function renderLibrary(libId) {
   if (!lib) { location.hash = '#/'; return; }
   const books = await booksIn(libId);
 
-  topbar.innerHTML = '<button id="back">‹</button><h1></h1><button id="add">+ Add PDFs</button>';
+  topbar.innerHTML = '<button id="back" class="icon">‹</button><h1></h1><button id="add">+ Add PDFs</button>';
   topbar.querySelector('h1').textContent = lib.name;
   topbar.querySelector('#back').onclick = () => { location.hash = '#/'; };
   const addBtn = topbar.querySelector('#add');
@@ -263,6 +280,7 @@ async function bookMenu(b) {
       if (!confirm(`Delete "${b.title}"?`)) return;
       await dbDel('books', b.id);
       await dbDel('files', b.id);
+      await dbDel('annots', b.id);
       route();
     }],
   ]);
@@ -271,6 +289,7 @@ async function bookMenu(b) {
 async function exportBook(b) {
   const rec = await dbGet('files', b.id);
   if (!rec) { alert('File missing.'); return; }
+  // ponytail: exports the original PDF; annotations stay in-app (embedding needs a pdf writer lib).
   const file = new File([rec.blob], b.title.replace(/[\\/:*?"<>|]/g, '_') + '.pdf', { type: 'application/pdf' });
   if (navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file], title: b.title }); } catch { /* user cancelled */ }
@@ -285,29 +304,48 @@ async function exportBook(b) {
 }
 
 // ---------- reader ----------
-// ponytail: buttons + slider only; add swipe gestures if paging feels slow.
+const PEN_COLORS = ['#1f2937', '#2563eb', '#dc2626', '#16a34a'];
+const HL_COLOR = '#facc15';
+
 async function renderReader(id) {
   const book = await dbGet('books', id);
   const rec = await dbGet('files', id);
   if (!book || !rec) { location.hash = '#/'; return; }
 
-  topbar.innerHTML = '<button id="back">‹</button><h1></h1><span id="pgind"></span>';
+  topbar.innerHTML = `<button id="back" class="icon">‹</button><h1></h1>
+    <button id="searchbtn" class="icon" title="Search in PDF">${icon('search')}</button>
+    <button id="annotbtn" class="icon" title="Annotate">${icon('edit')}</button>`;
   topbar.querySelector('h1').textContent = book.title;
   topbar.querySelector('#back').onclick = () => { location.hash = `#/lib/${book.libraryId}`; };
 
   view.innerHTML = `
-    <div id="pagewrap"><canvas id="page"></canvas></div>
+    <div id="toolbar">
+      <button data-tool="pen" title="Pen">${icon('pen')}</button>
+      <button data-tool="hl" title="Highlighter">${icon('hl')}</button>
+      <button data-tool="erase" title="Eraser">${icon('erase')}</button>
+      <span class="sep"></span>
+      ${PEN_COLORS.map(c => `<button class="dot" data-color="${c}" style="background:${c}"></button>`).join('')}
+      <span class="sep"></span>
+      <button id="undo" title="Undo">${icon('undo')}</button>
+    </div>
+    <div id="pagewrap"><div id="pagestack"><canvas id="page"></canvas><canvas id="ink"></canvas></div></div>
     <div id="readerbar">
       <button id="prev">‹</button>
       <input id="pgslider" type="range" min="1" value="1">
       <button id="next">›</button>
+      <span id="pgind"></span>
       <button id="zout">−</button>
       <button id="zin">+</button>
     </div>`;
 
   const task = getDocument({ data: await rec.blob.arrayBuffer() });
   const pdf = await task.promise;
-  reader = { task, pdf, book, page: Math.min(book.lastPage || 1, pdf.numPages), scale: 0 };
+  const annots = (await dbGet('annots', id)) || { id, pages: {} };
+  reader = {
+    task, pdf, book, annots,
+    page: Math.min(book.lastPage || 1, pdf.numPages),
+    scale: 0, tool: null, color: PEN_COLORS[0], live: null, flash: null, flashRects: null,
+  };
 
   const slider = view.querySelector('#pgslider');
   slider.max = pdf.numPages;
@@ -316,23 +354,209 @@ async function renderReader(id) {
   view.querySelector('#next').onclick = () => { if (reader.page < pdf.numPages) { reader.page++; drawPage(); } };
   view.querySelector('#zin').onclick = () => { reader.scale = Math.min(6, reader.scale * 1.25); drawPage(); };
   view.querySelector('#zout').onclick = () => { reader.scale = Math.max(0.3, reader.scale * 0.8); drawPage(); };
+  topbar.querySelector('#searchbtn').onclick = openPdfSearch;
+
+  // annotation toolbar
+  const toolbar = view.querySelector('#toolbar');
+  const ink = view.querySelector('#ink');
+  const setTool = t => {
+    reader.tool = t;
+    ink.classList.toggle('active', !!t);
+    toolbar.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
+  };
+  topbar.querySelector('#annotbtn').onclick = () => {
+    const open = toolbar.classList.toggle('open');
+    topbar.querySelector('#annotbtn').classList.toggle('on', open);
+    setTool(open ? 'pen' : null);
+  };
+  toolbar.querySelectorAll('[data-tool]').forEach(b => {
+    b.onclick = () => setTool(reader.tool === b.dataset.tool ? null : b.dataset.tool);
+  });
+  toolbar.querySelectorAll('.dot').forEach(d => {
+    d.onclick = () => {
+      reader.color = d.dataset.color;
+      toolbar.querySelectorAll('.dot').forEach(x => x.classList.toggle('on', x === d));
+      if (reader.tool === 'erase') setTool('pen');
+    };
+  });
+  toolbar.querySelector('.dot').classList.add('on');
+  toolbar.querySelector('#undo').onclick = () => {
+    const strokes = reader.annots.pages[reader.page];
+    if (strokes?.length) { strokes.pop(); saveAnnots(); drawOverlay(); }
+  };
+
+  // drawing (coords stored in scale-1 viewport units, zoom-independent)
+  const toPdf = e => {
+    const r = ink.getBoundingClientRect();
+    return [(e.clientX - r.left) / reader.scale, (e.clientY - r.top) / reader.scale];
+  };
+  ink.addEventListener('pointerdown', e => {
+    if (!reader.tool) return;
+    e.preventDefault();
+    ink.setPointerCapture(e.pointerId);
+    const [x, y] = toPdf(e);
+    if (reader.tool === 'erase') return eraseAt(x, y);
+    reader.live = {
+      tool: reader.tool,
+      color: reader.tool === 'hl' ? HL_COLOR : reader.color,
+      width: reader.tool === 'hl' ? 12 : 1.5,
+      points: [[x, y]],
+    };
+  });
+  ink.addEventListener('pointermove', e => {
+    if (!reader.tool) return;
+    const [x, y] = toPdf(e);
+    if (reader.tool === 'erase') { if (e.buttons) eraseAt(x, y); return; }
+    if (!reader.live) return;
+    reader.live.points.push([x, y]);
+    drawOverlay(); // ponytail: full redraw per move; segment-only drawing if it ever lags
+  });
+  const endStroke = () => {
+    if (!reader.live) return;
+    (reader.annots.pages[reader.page] ??= []).push(reader.live);
+    reader.live = null;
+    saveAnnots();
+    drawOverlay();
+  };
+  ink.addEventListener('pointerup', endStroke);
+  ink.addEventListener('pointercancel', () => { reader.live = null; drawOverlay(); });
+
+  function eraseAt(x, y) {
+    const strokes = reader.annots.pages[reader.page];
+    if (!strokes) return;
+    const keep = strokes.filter(s => !nearStroke(s.points, x, y, 10));
+    if (keep.length !== strokes.length) {
+      reader.annots.pages[reader.page] = keep;
+      saveAnnots();
+      drawOverlay();
+    }
+  }
+
+  // swipe to turn pages (when not annotating and not zoomed past screen width)
+  const wrap = view.querySelector('#pagewrap');
+  let tx = 0, ty = 0;
+  wrap.addEventListener('touchstart', e => {
+    tx = e.changedTouches[0].clientX;
+    ty = e.changedTouches[0].clientY;
+  }, { passive: true });
+  wrap.addEventListener('touchend', e => {
+    if (reader.tool || wrap.scrollWidth > wrap.clientWidth + 4) return;
+    const dx = e.changedTouches[0].clientX - tx;
+    const dy = e.changedTouches[0].clientY - ty;
+    if (Math.abs(dx) < 60 || Math.abs(dy) > 60) return;
+    if (dx < 0 && reader.page < pdf.numPages) { reader.page++; drawPage(); }
+    else if (dx > 0 && reader.page > 1) { reader.page--; drawPage(); }
+  });
+
   drawPage();
 }
+
+const saveAnnots = () => dbPut('annots', reader.annots);
 
 async function drawPage() {
   const { pdf, book, page } = reader;
   const p = await pdf.getPage(page);
-  if (!reader.scale) reader.scale = (view.clientWidth - 12) / p.getViewport({ scale: 1 }).width;
+  if (!reader.scale) {
+    reader.scale = (view.querySelector('#pagewrap').clientWidth - 4) / p.getViewport({ scale: 1 }).width;
+  }
   const dpr = devicePixelRatio || 1;
   const vp = p.getViewport({ scale: reader.scale * dpr });
   const canvas = view.querySelector('#page');
-  canvas.width = vp.width;
-  canvas.height = vp.height;
-  canvas.style.width = vp.width / dpr + 'px';
+  const ink = view.querySelector('#ink');
+  for (const c of [canvas, ink]) {
+    c.width = vp.width;
+    c.height = vp.height;
+    c.style.width = vp.width / dpr + 'px';
+  }
   await p.render({ canvas, canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
-  topbar.querySelector('#pgind').textContent = `${page}/${pdf.numPages}`;
+
+  reader.flashRects = null;
+  if (reader.flash?.page === page) {
+    const tc = await p.getTextContent();
+    reader.flashRects = reader.flash.idxs.map(ix => {
+      const it = tc.items[ix];
+      if (!it) return null;
+      const [, , , , e, f] = it.transform;
+      const p1 = vp.convertToViewportPoint(e, f);
+      const p2 = vp.convertToViewportPoint(e + it.width, f + it.height);
+      return [Math.min(p1[0], p2[0]), Math.min(p1[1], p2[1]), Math.abs(p2[0] - p1[0]), Math.abs(p2[1] - p1[1])];
+    }).filter(Boolean);
+  }
+  drawOverlay();
+
+  view.querySelector('#pgind').textContent = `${page}/${pdf.numPages}`;
   view.querySelector('#pgslider').value = page;
   if (book.lastPage !== page) { book.lastPage = page; dbPut('books', book); }
+}
+
+function drawOverlay() {
+  const c = view.querySelector('#ink');
+  if (!c || !reader) return;
+  const ctx = c.getContext('2d');
+  const k = reader.scale * (devicePixelRatio || 1);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, c.width, c.height);
+  ctx.lineCap = ctx.lineJoin = 'round';
+  const strokes = [...(reader.annots.pages[reader.page] || []), ...(reader.live ? [reader.live] : [])];
+  for (const s of strokes) {
+    ctx.setTransform(k, 0, 0, k, 0, 0);
+    ctx.globalAlpha = s.tool === 'hl' ? 0.35 : 1;
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = s.width;
+    ctx.beginPath();
+    s.points.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    if (s.points.length === 1) ctx.lineTo(s.points[0][0] + 0.01, s.points[0][1]);
+    ctx.stroke();
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 0.3;
+  ctx.fillStyle = HL_COLOR;
+  for (const [x, y, w, h] of reader.flashRects || []) ctx.fillRect(x, y, w, h);
+  ctx.globalAlpha = 1;
+}
+
+// ---------- in-PDF text search ----------
+function openPdfSearch() {
+  dlg.innerHTML = `
+    <h3>Search in PDF</h3>
+    <form id="pdfsearch"><input type="search" placeholder="Text to find…" autofocus></form>
+    <div id="pdfhits"></div>
+    <button class="cancel">Close</button>`;
+  dlg.querySelector('.cancel').onclick = () => dlg.close();
+  const hits = dlg.querySelector('#pdfhits');
+  dlg.querySelector('#pdfsearch').onsubmit = async e => {
+    e.preventDefault();
+    const q = e.target.querySelector('input').value.trim();
+    if (!q) return;
+    hits.textContent = 'Searching…';
+    const { pdf } = reader;
+    const found = [];
+    for (let n = 1; n <= pdf.numPages && dlg.open && found.length < 100; n++) {
+      if (n % 10 === 0) hits.textContent = `Searching… page ${n}/${pdf.numPages}`;
+      const tc = await (await pdf.getPage(n)).getTextContent();
+      for (const m of findMatches(tc.items.map(i => i.str), q, 100 - found.length)) {
+        found.push({ page: n, ...m });
+      }
+    }
+    if (!dlg.open) return;
+    hits.innerHTML = '';
+    if (!found.length) { hits.textContent = 'No matches.'; return; }
+    for (const f of found) {
+      const b = document.createElement('button');
+      b.className = 'hit';
+      b.innerHTML = '<span class="pg"></span><span class="snip"></span>';
+      b.querySelector('.pg').textContent = 'p. ' + f.page;
+      b.querySelector('.snip').textContent = f.snippet;
+      b.onclick = () => {
+        dlg.close();
+        reader.flash = { page: f.page, idxs: [f.i] };
+        reader.page = f.page;
+        drawPage();
+      };
+      hits.append(b);
+    }
+  };
+  dlg.showModal();
 }
 
 // ---------- init ----------
