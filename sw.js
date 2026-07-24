@@ -1,4 +1,4 @@
-const CACHE = 'pdfshelf-v2';
+const CACHE = 'pdfshelf-v3';
 const ASSETS = [
   './', './index.html', './style.css', './app.js', './util.js', './manifest.json',
   './vendor/pdf.min.mjs', './vendor/pdf.worker.min.mjs',
@@ -17,12 +17,19 @@ self.addEventListener('activate', e => {
   );
 });
 
+// stale-while-revalidate: serve cache instantly, refresh it in the background
+// so deploys reach installed PWAs on the next open (no manual version bumps)
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
+  const req = e.request.mode === 'navigate' ? './index.html' : e.request;
   e.respondWith(
-    caches.match(e.request, { ignoreSearch: true }).then(hit =>
-      hit || (e.request.mode === 'navigate'
-        ? caches.match('./index.html').then(h => h || fetch(e.request))
-        : fetch(e.request)))
+    caches.open(CACHE).then(async c => {
+      const hit = await c.match(req, { ignoreSearch: true });
+      const net = fetch(req).then(res => {
+        if (res.ok) c.put(req, res.clone());
+        return res;
+      }).catch(() => hit);
+      return hit || net;
+    })
   );
 });
