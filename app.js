@@ -61,6 +61,7 @@ function route() {
   else go();
 }
 window.addEventListener('hashchange', route);
+window.addEventListener('resize', () => { if (reader?.fit) drawPage(); }); // rotation refit
 
 // ---------- dialogs ----------
 function menu(title, items) {
@@ -344,7 +345,7 @@ async function renderReader(id) {
   reader = {
     task, pdf, book, annots,
     page: Math.min(book.lastPage || 1, pdf.numPages),
-    scale: 0, tool: null, color: PEN_COLORS[0], live: null, flash: null, flashRects: null,
+    scale: 0, fit: true, tool: null, color: PEN_COLORS[0], live: null, flash: null, flashRects: null,
   };
 
   const slider = view.querySelector('#pgslider');
@@ -352,8 +353,8 @@ async function renderReader(id) {
   slider.onchange = () => { reader.page = +slider.value; drawPage(); };
   view.querySelector('#prev').onclick = () => { if (reader.page > 1) { reader.page--; drawPage(); } };
   view.querySelector('#next').onclick = () => { if (reader.page < pdf.numPages) { reader.page++; drawPage(); } };
-  view.querySelector('#zin').onclick = () => { reader.scale = Math.min(6, reader.scale * 1.25); drawPage(); };
-  view.querySelector('#zout').onclick = () => { reader.scale = Math.max(0.3, reader.scale * 0.8); drawPage(); };
+  view.querySelector('#zin').onclick = () => { reader.fit = false; reader.scale = Math.min(6, reader.scale * 1.25); drawPage(); };
+  view.querySelector('#zout').onclick = () => { reader.fit = false; reader.scale = Math.max(0.3, reader.scale * 0.8); drawPage(); };
   topbar.querySelector('#searchbtn').onclick = openPdfSearch;
 
   // annotation toolbar
@@ -456,8 +457,9 @@ const saveAnnots = () => dbPut('annots', reader.annots);
 async function drawPage() {
   const { pdf, book, page } = reader;
   const p = await pdf.getPage(page);
-  if (!reader.scale) {
-    reader.scale = (view.querySelector('#pagewrap').clientWidth - 4) / p.getViewport({ scale: 1 }).width;
+  if (reader.fit) {
+    // pages can differ in size — refit every page so none gets letterboxed
+    reader.scale = view.querySelector('#pagewrap').clientWidth / p.getViewport({ scale: 1 }).width;
   }
   const dpr = devicePixelRatio || 1;
   const vp = p.getViewport({ scale: reader.scale * dpr });

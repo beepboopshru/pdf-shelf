@@ -235,9 +235,9 @@ dialog input {
 }
 #toolbar .dot.on { border-color: var(--card); outline: 2px solid var(--accent); }
 
-#pagewrap { overflow: auto; text-align: center; padding-bottom: 70px; }
+#pagewrap { overflow: auto; text-align: center; margin: 0 -14px; padding-bottom: 70px; } /* cancel #view gutter: page renders edge-to-edge */
 #pagestack { position: relative; display: inline-block; line-height: 0; }
-#page { border-radius: 4px; background: #fff; box-shadow: 0 2px 16px rgba(0, 0, 0, 0.18); }
+#page { background: #fff; box-shadow: 0 2px 16px rgba(0, 0, 0, 0.18); }
 #ink { position: absolute; inset: 0; pointer-events: none; }
 #ink.active { pointer-events: auto; touch-action: none; cursor: crosshair; }
 
