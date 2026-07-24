@@ -122,7 +122,7 @@ async function renderHome() {
   }
   const grid = document.createElement('div');
   grid.className = 'libgrid';
-  for (const lib of libs.sort((a, b) => a.name.localeCompare(b.name))) {
+  for (const lib of libs.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))) {
     const inLib = books.filter(b => b.libraryId === lib.id);
     const card = document.createElement('div');
     card.className = 'libcard';
@@ -193,7 +193,7 @@ async function renderLibrary(libId) {
     return;
   }
   const SORTS = {
-    title: (a, b) => a.title.localeCompare(b.title),
+    title: (a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }),
     added: (a, b) => (b.addedAt || 0) - (a.addedAt || 0),
     size: (a, b) => b.size - a.size,
   };
