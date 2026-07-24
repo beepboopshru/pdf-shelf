@@ -52,6 +52,7 @@ let reader = null;
 function route() {
   const go = () => {
     if (reader) { reader.task.destroy(); reader = null; }
+    document.body.classList.remove('zen');
     const [, seg, id] = location.hash.split('/');
     if (seg === 'lib') return renderLibrary(id);
     if (seg === 'read') return renderReader(id);
@@ -447,6 +448,23 @@ async function renderReader(id) {
     if (Math.abs(dx) < 60 || Math.abs(dy) > 60) return;
     if (dx < 0 && reader.page < pdf.numPages) { reader.page++; drawPage(); }
     else if (dx > 0 && reader.page > 1) { reader.page--; drawPage(); }
+  });
+
+  // auto-fade top/bottom bars; double-tap the page to toggle them back
+  let hideTimer, lastTap = 0;
+  const chrome = show => {
+    document.body.classList.toggle('zen', !show);
+    clearTimeout(hideTimer);
+    if (show) hideTimer = setTimeout(() => { if (reader && !reader.tool) document.body.classList.add('zen'); }, 3000);
+  };
+  chrome(true);
+  for (const bar of [topbar, view.querySelector('#readerbar')]) {
+    bar.addEventListener('pointerdown', () => chrome(true));
+  }
+  wrap.addEventListener('click', () => {
+    const now = performance.now();
+    if (now - lastTap < 300) chrome(document.body.classList.contains('zen'));
+    lastTap = now;
   });
 
   drawPage();

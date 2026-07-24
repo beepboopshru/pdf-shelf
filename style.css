@@ -235,7 +235,11 @@ dialog input {
 }
 #toolbar .dot.on { border-color: var(--card); outline: 2px solid var(--accent); }
 
-#pagewrap { overflow: auto; text-align: center; margin: 0 -14px; padding-bottom: 70px; } /* cancel #view gutter: page renders edge-to-edge */
+#pagewrap { overflow: auto; text-align: center; margin: 0 -14px; padding-bottom: 70px; touch-action: manipulation; } /* cancel #view gutter: page renders edge-to-edge */
+
+/* reading chrome auto-fades; double-tap page to bring it back */
+#topbar, #readerbar { transition: opacity 0.3s; }
+body.zen #topbar, body.zen #readerbar { opacity: 0; pointer-events: none; }
 #pagestack { position: relative; display: inline-block; line-height: 0; }
 #page { background: #fff; box-shadow: 0 2px 16px rgba(0, 0, 0, 0.18); }
 #ink { position: absolute; inset: 0; pointer-events: none; }

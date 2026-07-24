@@ -87,15 +87,27 @@ assert.match(await page.textContent('.book .title'), /My Test Book/);
 assert.ok(await page.$('.thumb img'), 'thumbnail rendered');
 console.log('ok: PDF imported with thumbnail');
 
+// reader chrome fades out, double-tap brings it back
+const showChrome = async () => {
+  if (await page.evaluate(() => document.body.classList.contains('zen'))) {
+    await page.dblclick('#pagewrap');
+    await page.waitForFunction(() => !document.body.classList.contains('zen'));
+  }
+};
+
 // read it, flip a page
 await page.click('.book');
 await page.waitForSelector('#page');
 await page.waitForFunction(() => document.querySelector('#pgind')?.textContent === '1/2');
+await page.waitForFunction(() => document.body.classList.contains('zen'), null, { timeout: 6000 });
+await showChrome();
+console.log('ok: reader chrome auto-fades and returns on double-tap');
 await page.click('#next');
 await page.waitForFunction(() => document.querySelector('#pgind')?.textContent === '2/2');
 console.log('ok: reader renders and pages');
 
 // resume at last page
+await showChrome();
 await page.click('#back');
 await page.waitForSelector('.book');
 await page.click('.book');
@@ -116,6 +128,7 @@ await page.waitForFunction(() => document.querySelector('#pgind')?.textContent =
 console.log('ok: swipe gestures work');
 
 // draw an annotation, verify it persists to IndexedDB
+await showChrome();
 await page.click('#annotbtn');
 await page.waitForSelector('#toolbar.open');
 const box = await (await page.$('#ink')).boundingBox();
@@ -131,10 +144,12 @@ const strokes = await page.evaluate(() => new Promise(res => {
   };
 }));
 assert.ok(strokes[0]?.pages?.[1]?.[0]?.points.length > 3, 'stroke saved');
+await showChrome();
 await page.click('#annotbtn'); // close toolbar
 console.log('ok: drawing annotation saved');
 
 // in-PDF text search
+await showChrome();
 await page.click('#searchbtn');
 await page.waitForSelector('#pdfsearch input');
 await page.fill('#pdfsearch input', 'Page 2');
@@ -145,6 +160,7 @@ await page.waitForFunction(() => document.querySelector('#pgind')?.textContent =
 console.log('ok: in-PDF text search jumps to match');
 
 // search from home (reader → library → home)
+await showChrome();
 await page.click('#back');
 await page.waitForSelector('#add');
 await page.click('#back');
@@ -170,10 +186,12 @@ console.log('ok: favorites work');
 // reader screenshot with annotation toolbar open
 await page.click('.book');
 await page.waitForSelector('#page');
+await showChrome();
 await page.click('#annotbtn');
 await page.waitForSelector('#toolbar.open');
 await page.waitForTimeout(400);
 await page.screenshot({ path: join(ROOT, 'tools', 'shot-reader.png') });
+await showChrome();
 await page.click('#back');
 await page.waitForSelector('#add');
 
