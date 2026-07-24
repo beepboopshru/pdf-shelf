@@ -122,7 +122,7 @@ async function renderHome() {
   }
   const grid = document.createElement('div');
   grid.className = 'libgrid';
-  for (const lib of libs) {
+  for (const lib of libs.sort((a, b) => a.name.localeCompare(b.name))) {
     const inLib = books.filter(b => b.libraryId === lib.id);
     const card = document.createElement('div');
     card.className = 'libcard';
@@ -192,10 +192,26 @@ async function renderLibrary(libId) {
     view.innerHTML = '<p class="empty">No PDFs here yet. Tap “+ Add PDFs” to import from your device.</p>';
     return;
   }
+  const SORTS = {
+    title: (a, b) => a.title.localeCompare(b.title),
+    added: (a, b) => (b.addedAt || 0) - (a.addedAt || 0),
+    size: (a, b) => b.size - a.size,
+  };
+  const sel = document.createElement('select');
+  sel.id = 'sort';
+  sel.innerHTML = `<option value="title">Sort: Title</option>
+    <option value="added">Sort: Recently added</option>
+    <option value="size">Sort: Largest</option>`;
+  sel.value = lib.sort || 'title';
   const list = document.createElement('div');
   list.className = 'booklist';
-  books.sort((a, b) => a.title.localeCompare(b.title)).forEach(b => list.append(bookCard(b)));
-  view.append(list);
+  const fill = () => {
+    list.innerHTML = '';
+    books.sort(SORTS[sel.value] || SORTS.title).forEach(b => list.append(bookCard(b)));
+  };
+  sel.onchange = () => { lib.sort = sel.value; dbPut('libraries', lib); fill(); };
+  fill();
+  view.append(sel, list);
 }
 
 async function importFile(libId, f) {

@@ -87,6 +87,11 @@ assert.match(await page.textContent('.book .title'), /My Test Book/);
 assert.ok(await page.$('.thumb img'), 'thumbnail rendered');
 console.log('ok: PDF imported with thumbnail');
 
+// sort control in library view
+await page.selectOption('#sort', 'added');
+assert.ok(await page.$('.book'), 'list intact after sort change');
+console.log('ok: library sort control works');
+
 // reader chrome fades out, double-tap brings it back
 const showChrome = async () => {
   if (await page.evaluate(() => document.body.classList.contains('zen'))) {
