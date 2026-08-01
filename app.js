@@ -15,6 +15,7 @@ const ICONS = {
   hl: '<path d="m9 11 6 6M5 21h14M13 3l8 8-7 7-8-8 7-7z"/>',
   erase: '<path d="M20 20H9l-5-5a2 2 0 0 1 0-3l7-7a2 2 0 0 1 3 0l6 6a2 2 0 0 1 0 3l-6 6"/>',
   undo: '<path d="M3 7v6h6"/><path d="M3 13a9 9 0 1 0 3-7.7L3 8"/>',
+  toc: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
 };
 const icon = n =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[n]}</svg>`;
@@ -331,6 +332,7 @@ async function renderReader(id) {
   if (!book || !rec) { location.hash = '#/'; return; }
 
   topbar.innerHTML = `<button id="back" class="icon">‹</button><h1></h1>
+    <button id="tocbtn" class="icon" title="Chapters">${icon('toc')}</button>
     <button id="searchbtn" class="icon" title="Search in PDF">${icon('search')}</button>
     <button id="annotbtn" class="icon" title="Annotate">${icon('edit')}</button>`;
   topbar.querySelector('h1').textContent = book.title;
@@ -373,6 +375,7 @@ async function renderReader(id) {
   view.querySelector('#zin').onclick = () => { reader.fit = false; reader.scale = Math.min(6, reader.scale * 1.25); drawPage(); };
   view.querySelector('#zout').onclick = () => { reader.fit = false; reader.scale = Math.max(0.3, reader.scale * 0.8); drawPage(); };
   topbar.querySelector('#searchbtn').onclick = openPdfSearch;
+  topbar.querySelector('#tocbtn').onclick = openChapters;
 
   // annotation toolbar
   const toolbar = view.querySelector('#toolbar');
@@ -551,6 +554,42 @@ function drawOverlay() {
   ctx.globalAlpha = 1;
 }
 
+// ---------- chapters (PDF outline) ----------
+async function openChapters() {
+  const { pdf } = reader;
+  const outline = await pdf.getOutline();
+  if (!outline?.length) { alert('This PDF has no chapter outline.'); return; }
+  // ponytail: reuses #pdfhits id so the search-dialog CSS applies; only one dialog is open at a time
+  dlg.innerHTML = `<h3>Chapters</h3><div id="pdfhits"></div><button class="cancel">Close</button>`;
+  dlg.querySelector('.cancel').onclick = () => dlg.close();
+  const list = dlg.querySelector('#pdfhits');
+  const flat = [];
+  (function walk(items, depth) {
+    for (const it of items) {
+      flat.push({ title: it.title, dest: it.dest, depth });
+      if (it.items?.length) walk(it.items, depth + 1);
+    }
+  })(outline, 0);
+  for (const ch of flat) {
+    const b = document.createElement('button');
+    b.className = 'hit';
+    b.style.paddingLeft = 12 + ch.depth * 16 + 'px';
+    b.textContent = ch.title;
+    b.onclick = async () => {
+      let dest = ch.dest;
+      if (typeof dest === 'string') dest = await pdf.getDestination(dest);
+      if (!dest?.[0]) return;
+      const idx = await pdf.getPageIndex(dest[0]).catch(() => null);
+      if (idx === null) return;
+      dlg.close();
+      reader.page = idx + 1;
+      drawPage();
+    };
+    list.append(b);
+  }
+  dlg.showModal();
+}
+
 // ---------- in-PDF text search ----------
 function openPdfSearch() {
   dlg.innerHTML = `
@@ -599,6 +638,14 @@ function openPdfSearch() {
 (async () => {
   db = await openDB();
   navigator.storage?.persist?.();
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js');
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js');
+    // when an updated SW takes over, reload so the new version shows on first open
+    let hadSW = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadSW) location.reload();
+      hadSW = true;
+    });
+  }
   route();
 })();
